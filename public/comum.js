@@ -144,30 +144,32 @@ const valores = (c) => Object.fromEntries(Object.entries(c).map(([k, x]) => [k, 
 
 /** Entrar ou criar conta, com celular e senha. */
 export function telaEntrada(papel, enviar, extra = {}, criando = false) {
+  const recuperando = criando === "recuperar";
   const comuns = {
     telefone: campo("Celular com DDD", { required: true, type: "tel", autocomplete: "tel-national", placeholder: "11 91234-5678" }),
-    senha: campo("Senha", { required: true, type: "password", minLength: criando ? 8 : 1, autocomplete: criando ? "new-password" : "current-password" }),
+    senha: campo(recuperando ? "Senha nova" : "Senha", { required: true, type: "password", minLength: criando ? 8 : 1, autocomplete: criando ? "new-password" : "current-password" }),
   };
   const nome = campo("Nome", { required: true, maxLength: 40, autocomplete: "given-name" });
   const codigo = campo("Código de ativação", { required: true, autocomplete: "off" });
   const carro = papel === "motorista" ? camposDoCarro() : {};
   const categoria = seletor();
-  const campos = criando ? { nome, ...comuns, ...carro, ...(papel === "admin" && { codigo }) } : comuns;
+  const campos = recuperando ? { ...comuns, codigo } : criando ? { nome, ...comuns, ...carro, ...(papel === "admin" && { codigo }) } : comuns;
   document.body.classList.add("entrada");
   const trocar = (c) => telaEntrada(papel, enviar, extra, c);
-  const titulo = { passageiro: "Peça sua corrida", motorista: "Dirija com a Rota Livre", admin: "Painel do administrador" }[papel];
+  const titulo = { passageiro: "Peça sua corrida", motorista: "Dirija com a Rota Livre", admin: recuperando ? "Recuperar o painel" : "Painel do administrador" }[papel];
   mostrar(
     el("h2", {}, titulo),
     (papel !== "admin" || extra.semAdmin) && el("div.escolha", {},
       el("button", { type: "button", "aria-pressed": String(!criando), onclick: () => trocar(false) }, "Entrar"),
       el("button", { type: "button", "aria-pressed": String(criando), onclick: () => trocar(true) }, "Criar conta")),
-    el("form", { onsubmit: (e) => { e.preventDefault(); enviar({ t: criando ? "criar" : "login", papel, categoria: categoria.value, ...valores(campos) }); } },
+    el("form", { onsubmit: (e) => { e.preventDefault(); enviar({ t: recuperando ? "recuperar" : criando ? "criar" : "login", papel, categoria: categoria.value, ...valores(campos) }); } },
       Object.values(campos).map((c) => c.rotulo),
       criando && papel === "motorista" && el("label", {}, "Categoria", categoria),
       criando && el("p.nota", {}, papel === "motorista"
         ? "A senha precisa de 8 caracteres. O passageiro vê seu nome, veículo e placa quando você aceita a corrida."
         : "A senha precisa de 8 caracteres."),
-      el("button", {}, criando ? "Criar conta" : "Entrar")),
+      el("button", {}, recuperando ? "Salvar e entrar" : criando ? "Criar conta" : "Entrar")),
+    papel === "admin" && !extra.semAdmin && el("button.texto", { type: "button", onclick: () => trocar(recuperando ? false : "recuperar") }, recuperando ? "Voltar" : "Esqueci a senha"),
     !criando && papel !== "admin" && el("p.nota", {}, "Esqueceu a senha? Peça uma nova ao administrador."),
   );
 }

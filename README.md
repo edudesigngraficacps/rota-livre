@@ -29,6 +29,8 @@ O `?teste` faz o carro andar sozinho. Sem ele, o app usa a localização real e 
 
 Defina o segredo `ADMIN_CODIGO` (`npx wrangler secret put ADMIN_CODIGO`, ou no arquivo `.dev.vars` para testar no computador) e abra `/admin`. O código serve só para criar o primeiro administrador de cada praça. Depois disso, motoristas novos precisam de aprovação.
 
+Perdeu a senha do painel? Defina um `ADMIN_CODIGO` novo e use **Esqueci a senha** em `/admin`. Cada código vale uma vez.
+
 ## Publicar no Cloudflare
 
 1. Suba esta pasta para um repositório no GitHub.

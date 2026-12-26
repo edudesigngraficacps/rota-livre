@@ -155,6 +155,7 @@ export class Praca extends DurableObject<Env> {
       if (m.t === "entrar") return this.entrar(ws, m);
       if (m.t === "login") return await this.login(ws, m);
       if (m.t === "criar") return await this.criar(ws, m);
+      if (m.t === "recuperar") return await this.recuperarAdmin(ws, m);
       const s = this.sessao(ws);
       const eu = this.pessoa(s.uid);
       if (!eu) throw new Aviso("Entre na sua conta primeiro.");
@@ -233,6 +234,34 @@ export class Praca extends DurableObject<Env> {
     return this.sql("SELECT 1 FROM pessoas WHERE papel='admin' LIMIT 1").length > 0;
   }
 
+  /** O código vem do segredo ADMIN_CODIGO do Cloudflare e vale uma única vez. */
+  private conferirCodigo(v: unknown) {
+    this.barrarExcesso("admin-codigo");
+    const certo = this.env.ADMIN_CODIGO;
+    if (!certo || String(v ?? "").trim().toUpperCase() !== certo.toUpperCase()) {
+      this.falhou("admin-codigo");
+      throw new Aviso("Código de ativação incorreto.");
+    }
+    if (this.config("codigo_usado") === certo) throw new Aviso("Esse código já foi usado. Defina um novo no Cloudflare.");
+  }
+
+  /** Devolve o painel ao dono do projeto e desconecta quem estava nele. */
+  private async recuperarAdmin(ws: WebSocket, m: any) {
+    const telefone = lerTelefone(m.telefone);
+    const senha = lerSenha(m.senha);
+    this.conferirCodigo(m.codigo);
+    const guardada = await criarSenha(senha);
+    this.conferirCodigo(m.codigo); // outro pedido pode ter usado o código enquanto a senha era calculada
+    const p = this.sql("SELECT id FROM pessoas WHERE papel='admin' LIMIT 1")[0];
+    if (!p) throw new Aviso("Ainda não há administrador. Use Criar conta.");
+    this.gravarConfig("codigo_usado", this.env.ADMIN_CODIGO!);
+    this.sql("UPDATE pessoas SET telefone=?, senha=? WHERE id=?", telefone, guardada, p.id);
+    this.sql("DELETE FROM sessoes WHERE pessoa=?", p.id);
+    this.sql("DELETE FROM falhas WHERE chave=?", `admin:${telefone}`);
+    this.desconectar(p.id);
+    this.abrirSessao(ws, this.pessoa(p.id)!);
+  }
+
   private async criar(ws: WebSocket, m: any) {
     const papel: Papel = m.papel === "motorista" || m.papel === "admin" ? m.papel : "passageiro";
     const nome = texto(m.nome, 40);
@@ -242,13 +271,7 @@ export class Praca extends DurableObject<Env> {
     const carro = texto(m.carro, 40);
     const placa = texto(m.placa, 8).toUpperCase();
     if (papel === "motorista" && (!carro || !placa)) throw new Aviso("Informe o veículo e a placa.");
-    if (papel === "admin") {
-      this.barrarExcesso("admin-codigo");
-      if (!this.env.ADMIN_CODIGO || String(m.codigo ?? "").trim() !== this.env.ADMIN_CODIGO) {
-        this.falhou("admin-codigo");
-        throw new Aviso("Código de ativação incorreto.");
-      }
-    }
+    if (papel === "admin") this.conferirCodigo(m.codigo);
     const guardada = await criarSenha(senha);
     if (papel === "admin" && this.temAdmin()) throw new Aviso("Já existe um administrador.");
     if (this.sql("SELECT 1 FROM pessoas WHERE telefone=? AND papel=?", telefone, papel).length)
@@ -259,7 +282,10 @@ export class Praca extends DurableObject<Env> {
       crypto.randomUUID(), crypto.randomUUID(), papel, nome, carro, placa, texto(m.pix, 80), Date.now(), telefone, guardada, lerCategoria(m.categoria),
     )[0];
     // Com um administrador no comando, motoristas novos passam a depender de aprovação
-    if (papel === "admin") this.gravarConfig("aprovacao", "1");
+    if (papel === "admin") {
+      this.gravarConfig("aprovacao", "1");
+      this.gravarConfig("codigo_usado", this.env.ADMIN_CODIGO!);
+    }
     this.abrirSessao(ws, p);
     this.atualizarAdmins();
   }
