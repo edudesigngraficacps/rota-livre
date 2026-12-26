@@ -1,0 +1,21 @@
+{
+  "name": "rota-livre",
+  "version": "0.1.0",
+  "description": "Corridas em tempo real, de código aberto, para o navegador",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "check": "tsc --noEmit",
+    "deploy": "wrangler deploy",
+    "vendor": "node scripts/vendor.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261223.1",
+    "@fontsource-variable/bricolage-grotesque": "^6.0.0",
+    "maplibre-gl": "^6.23.1",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  }
+}

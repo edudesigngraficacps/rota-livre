@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rota-livre",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/ws"] },
+  "durable_objects": { "bindings": [{ "name": "PRACA", "class_name": "Praca" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Praca"] }],
+  "vars": {
+    // Serviços públicos de demonstração. Troque pelos seus se o uso crescer.
+    "BUSCA_URL": "https://photon.komoot.io",
+    "ROTAS_URL": "https://router.project-osrm.org",
+    // Tarifa, em centavos
+    "TARIFA_BASE": "450",
+    "TARIFA_KM": "190",
+    "TARIFA_MIN": "35",
+    "TARIFA_MINIMA": "800"
+  }
+}

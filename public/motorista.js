@@ -1,0 +1,163 @@
+import { apagarDados, avisar, conectar, criarMapa, el, historico, km, minutos, mostrar, placaDeRua, reais, trajeto } from "/comum.js";
+
+const mapa = criarMapa();
+let estado = null, online = false, pos = null, ultimoEnvio = 0;
+let simular = new URLSearchParams(location.search).has("teste");
+let vigia = null, relogio = null, caminho = [], fase = "";
+const ignoradas = new Set();
+
+const enviar = conectar("motorista", (m) => {
+  if (m.t === "cadastro") cadastro();
+  if (m.t === "estado") {
+    // Depois de uma queda, a conexão nova precisa saber que ainda estamos disponíveis
+    if (online && !m.online) { enviarPos(true); enviar({ t: "online", sim: true }); }
+    const mudou = estado?.corrida?.id !== m.corrida?.id || estado?.corrida?.situacao !== m.corrida?.situacao;
+    if (estado && m.ofertas.some((o) => !estado.ofertas.some((a) => a.id === o.id))) navigator.vibrate?.(200);
+    estado = m;
+    if (m.corrida && !online) ficar(true);
+    if (mudou) planejar();
+    desenhar();
+  }
+});
+
+function enviarPos(ja = false) {
+  if (!pos || (!ja && Date.now() - ultimoEnvio < 2500)) return;
+  ultimoEnvio = Date.now();
+  enviar({ t: "pos", ...pos });
+}
+function mover(p, ja) {
+  const primeira = !pos;
+  pos = p;
+  mapa.marcar("carro", p);
+  if (primeira) mapa.ir(p);
+  enviarPos(ja);
+}
+
+function ficar(sim) {
+  online = sim;
+  clearInterval(relogio);
+  if (vigia != null) navigator.geolocation.clearWatch(vigia);
+  vigia = null;
+  if (sim && simular) {
+    if (!pos) mover(mapa.centro(), true);
+    relogio = setInterval(passo, 1000);
+  } else if (sim) {
+    if (!navigator.geolocation) avisar("Este navegador não informa a localização. Use o modo de teste.");
+    else vigia = navigator.geolocation.watchPosition(
+      (p) => mover({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => avisar("Permita a localização no navegador ou use o modo de teste."),
+      { enableHighAccuracy: true, maximumAge: 3000 },
+    );
+  }
+  enviarPos(true);
+  enviar({ t: "online", sim });
+}
+
+// ---------- simulação, para testar sem sair do lugar ----------
+
+function planejar() {
+  const c = estado.corrida;
+  const nova = c ? c.id + c.situacao : "";
+  if (nova === fase) return;
+  fase = nova;
+  caminho = [];
+  if (!c) return;
+  mapa.enquadrar([c.situacao === "viagem" ? c.para : c.de, pos]);
+  if (!simular || !pos) return;
+  if (c.situacao === "aceita") caminho = dividir([[pos.lng, pos.lat], [c.de.lng, c.de.lat]], 12);
+  if (c.situacao === "viagem") caminho = dividir(c.linha, 20);
+}
+/** Pontos igualmente espaçados ao longo da linha. */
+function dividir(linha, n) {
+  const trechos = [0];
+  for (let i = 1; i < linha.length; i++) trechos.push(trechos[i - 1] + Math.hypot(linha[i][0] - linha[i - 1][0], linha[i][1] - linha[i - 1][1]));
+  const total = trechos.at(-1) || 1;
+  return Array.from({ length: n }, (_, k) => {
+    const alvo = (total * (k + 1)) / n;
+    let i = trechos.findIndex((t) => t >= alvo - 1e-12);
+    if (i < 1) i = linha.length - 1;
+    const f = (alvo - trechos[i - 1]) / (trechos[i] - trechos[i - 1] || 1);
+    return { lng: linha[i - 1][0] + (linha[i][0] - linha[i - 1][0]) * f, lat: linha[i - 1][1] + (linha[i][1] - linha[i - 1][1]) * f };
+  });
+}
+function passo() {
+  if (caminho.length) mover(caminho.shift(), true);
+}
+mapa.aoTocar((p) => {
+  if (simular && online && !estado?.corrida) mover(p, true);
+});
+
+// ---------- telas ----------
+
+function cadastro() {
+  const campos = {
+    nome: el("input", { required: true, maxLength: 40, autocomplete: "given-name" }),
+    carro: el("input", { required: true, maxLength: 40, placeholder: "Onix prata" }),
+    placa: el("input", { required: true, maxLength: 8, placeholder: "ABC1D23", autocapitalize: "characters" }),
+    pix: el("input", { maxLength: 80, placeholder: "Opcional" }),
+  };
+  mostrar(
+    el("h2", {}, "Seu cadastro de motorista"),
+    el("form", { onsubmit: (e) => { e.preventDefault(); enviar({ t: "entrar", papel: "motorista", ...Object.fromEntries(Object.entries(campos).map(([k, i]) => [k, i.value])) }); } },
+      el("label", {}, "Nome", campos.nome), el("label", {}, "Carro e cor", campos.carro), el("label", {}, "Placa", campos.placa),
+      el("label", {}, "Chave Pix", campos.pix),
+      el("p.nota", {}, "O passageiro vê estes dados depois que você aceita a corrida."),
+      el("button", {}, "Continuar")),
+  );
+}
+
+function desenhar() {
+  const c = estado.corrida;
+  mapa.rota(c?.linha ?? null);
+  mapa.marcar("de", c?.de);
+  mapa.marcar("para", c?.para);
+  if (c) return corrida(c);
+
+  const teste = el("label.linha", {}, el("input", {
+    type: "checkbox", checked: simular,
+    onchange: (e) => { simular = e.target.checked; if (online) ficar(true); desenhar(); },
+  }), "Modo de teste: simular minha localização");
+
+  if (!online)
+    return mostrar(
+      el("h2", {}, `Olá, ${estado.eu.nome}`),
+      el("button", { type: "button", onclick: () => ficar(true) }, "Ficar disponível"),
+      teste, historico(estado.historico, "Suas últimas corridas"), apagarDados(enviar),
+    );
+
+  const ofertas = estado.ofertas.filter((o) => !ignoradas.has(o.id));
+  mostrar(
+    el("h2", {}, ofertas.length ? "Corridas perto de você" : "Esperando corridas"),
+    !ofertas.length && el("div.faixa"),
+    !ofertas.length && el("p.nota", {}, simular ? "Toque no mapa para mudar a posição do carro." : "Deixe esta página aberta e a tela ligada."),
+    ofertas.map((o) => el("article.oferta", {},
+      el("div.lado", {}, el("span.preco", {}, reais(o.preco)), el("span", {}, `${km(o.km)}, ${minutos(o.min)}`, el("small", {}, o.pagamento === "pix" ? "Pix" : "Dinheiro"))),
+      trajeto(o),
+      el("p.nota", {}, `${o.passageiro.nome} está a ${km(o.ate)} de você, em linha reta`),
+      el("div.escolha", {},
+        el("button.claro", { type: "button", style: "box-shadow:none;background:var(--calcada)", onclick: () => { ignoradas.add(o.id); desenhar(); } }, "Ignorar"),
+        el("button", { type: "button", style: "box-shadow:none;background:var(--faixa)", onclick: () => enviar({ t: "aceitar", id: o.id }) }, "Aceitar")))),
+    teste,
+    el("button.claro", { type: "button", onclick: () => ficar(false) }, "Parar de receber corridas"),
+  );
+}
+
+function corrida(c) {
+  const destino = c.situacao === "viagem" ? c.para : c.de;
+  const navegar = el("a.botao.claro", { href: `https://www.google.com/maps/dir/?api=1&destination=${destino.lat},${destino.lng}&travelmode=driving`, target: "_blank", rel: "noopener" }, "Abrir no Google Maps");
+  const cancelar = el("button.perigo", { type: "button", onclick: () => confirm("Cancelar? A corrida volta para a fila.") && enviar({ t: "cancelar" }) }, "Cancelar corrida");
+  const valor = el("div.lado", {}, el("span", {}, c.pagamento === "pix" ? "Receber em Pix" : "Receber em dinheiro"), el("b", {}, reais(c.preco)));
+
+  if (c.situacao === "aceita")
+    return mostrar(el("h2", {}, `Busque ${c.passageiro.nome}`), placaDeRua("Partida", c.de), valor,
+      el("button", { type: "button", onclick: () => enviar({ t: "cheguei" }) }, "Cheguei ao local"), navegar, cancelar);
+  if (c.situacao === "chegou") {
+    const codigo = el("input", { required: true, inputMode: "numeric", maxLength: 4, pattern: "[0-9]{4}", autocomplete: "off" });
+    return mostrar(el("h2", {}, `Peça o código a ${c.passageiro.nome}`),
+      el("form", { onsubmit: (e) => { e.preventDefault(); enviar({ t: "iniciar", codigo: codigo.value }); } },
+        el("label", {}, "Código de 4 números", codigo), el("button", {}, "Iniciar viagem")),
+      placaDeRua("Destino", c.para), valor, cancelar);
+  }
+  mostrar(el("h2", {}, `Em viagem com ${c.passageiro.nome}`), placaDeRua("Destino", c.para), valor,
+    el("button", { type: "button", onclick: () => confirm("Encerrar a viagem?") && enviar({ t: "encerrar" }) }, "Encerrar viagem"), navegar);
+}
