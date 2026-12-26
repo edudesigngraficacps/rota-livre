@@ -9,6 +9,8 @@ interface Sessao {
   uid?: string;
   papel?: Papel;
   online?: boolean;
+  /** Carro simulado: recebe pedidos de qualquer distância. */
+  teste?: boolean;
   pos?: Ponto;
   cotouEm?: number;
 }
@@ -75,7 +77,7 @@ export class Praca extends DurableObject<Env> {
     return this.ctx
       .getWebSockets()
       .map((ws) => ({ ws, s: this.sessao(ws) }))
-      .filter(({ s }) => s.uid && filtro(s));
+      .filter(({ ws, s }) => ws.readyState === WebSocket.OPEN && s.uid && filtro(s));
   }
   private enviar(ws: WebSocket, m: object) {
     try {
@@ -106,6 +108,7 @@ export class Praca extends DurableObject<Env> {
     } catch {
       /* já fechada */
     }
+    if (this.sessao(ws).online) this.atualizarQuemProcura();
   }
 
   // ---------- entrada ----------
@@ -202,15 +205,19 @@ export class Praca extends DurableObject<Env> {
     const c = this.corridaAtiva(s);
     switch (m.t) {
       case "online":
-        this.guardar(ws, { ...s, online: !!m.sim });
-        return this.atualizar(ws);
+        this.guardar(ws, { ...s, online: !!m.sim, teste: !!m.teste });
+        this.atualizar(ws);
+        return this.atualizarQuemProcura();
       case "pos": {
         const pos = lerPonto(m);
         if (!pos) return;
         const primeira = !s.pos;
         this.guardar(ws, { ...s, pos });
         if (c) for (const p of this.conexoes((x) => x.uid === c.passageiro)) this.enviar(p.ws, { t: "carro", ...pos });
-        else if (primeira || distanciaKm(s.pos!, pos) > 0.3) this.atualizar(ws);
+        else if (primeira || distanciaKm(s.pos!, pos) > 0.3) {
+          this.atualizar(ws);
+          this.atualizarQuemProcura();
+        }
         return;
       }
       case "aceitar": {
@@ -276,6 +283,17 @@ export class Praca extends DurableObject<Env> {
     for (const { ws } of this.conexoes((x) => uids.includes(x.uid) || !!x.online)) this.atualizar(ws);
   }
 
+  /** Passageiros esperando veem quantos motoristas podem atender. */
+  private atualizarQuemProcura() {
+    const uids = this.sql("SELECT passageiro FROM corridas WHERE situacao='procurando'").map((c) => c.passageiro);
+    if (uids.length) for (const { ws } of this.conexoes((x) => uids.includes(x.uid))) this.atualizar(ws);
+  }
+
+  private motoristasPerto(de: Ponto): number {
+    const perto = this.conexoes((x) => !!x.online && !!x.pos && (!!x.teste || distanciaKm(x.pos, de) <= RAIO_KM));
+    return new Set(perto.filter(({ s }) => !this.corridaAtiva(s)).map(({ s }) => s.uid)).size;
+  }
+
   private montar(c: Linha, papel: Papel) {
     const base = {
       id: c.id, situacao: c.situacao as Situacao, preco: c.preco, pagamento: c.pagamento,
@@ -310,18 +328,21 @@ export class Praca extends DurableObject<Env> {
     });
 
     let ofertas: object[] = [];
+    let longe = 0;
     if (papel === "motorista" && s.online && s.pos && !ativa) {
-      ofertas = this.sql("SELECT * FROM corridas WHERE situacao='procurando' AND criado > ? ORDER BY criado LIMIT 50", Date.now() - ESPERA_MS)
+      const todas = this.sql("SELECT * FROM corridas WHERE situacao='procurando' AND criado > ? ORDER BY criado LIMIT 50", Date.now() - ESPERA_MS)
         .map((c) => {
           const r = this.montar(c, "motorista") as any;
           return { ...r, ate: distanciaKm(s.pos!, r.de) };
         })
-        .filter((o) => o.ate <= RAIO_KM)
-        .sort((a, b) => a.ate - b.ate)
-        .slice(0, 5);
+        .sort((a, b) => a.ate - b.ate);
+      const alcance = todas.filter((o) => s.teste || o.ate <= RAIO_KM);
+      longe = todas.length - alcance.length;
+      ofertas = alcance.slice(0, 5);
     }
     this.enviar(ws, {
-      t: "estado", eu, online: !!s.online, corrida: ativa ? this.montar(ativa, papel) : null, historico, ofertas,
+      t: "estado", eu, online: !!s.online, corrida: ativa ? this.montar(ativa, papel) : null, historico, ofertas, longe,
+      motoristas: papel === "passageiro" && ativa?.situacao === "procurando" ? this.motoristasPerto(JSON.parse(ativa.dados).de) : null,
     });
   }
 

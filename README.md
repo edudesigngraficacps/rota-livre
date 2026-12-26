@@ -13,10 +13,10 @@ npm run dev
 
 1. Abra http://localhost:8787/passageiro em uma janela do Chrome.
 2. Abra http://localhost:8787/motorista?teste em **outra janela, lado a lado**. O Chrome desacelera abas escondidas.
-3. No motorista, faça o cadastro e toque em **Ficar disponível**. Toque no mapa para pôr o carro a até 15 km do passageiro.
+3. No motorista, faça o cadastro e toque em **Ficar disponível**. No modo de teste o carro recebe pedidos de qualquer distância.
 4. Peça a corrida, aceite, toque em **Cheguei ao local** e digite o código que aparece para o passageiro.
 
-O `?teste` faz o carro andar sozinho. Sem ele, o app usa a localização real.
+O `?teste` faz o carro andar sozinho. Sem ele, o app usa a localização real e só mostra pedidos a até 15 km.
 
 ## Publicar no Cloudflare
 

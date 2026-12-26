@@ -23,7 +23,7 @@ const enviar = conectar("passageiro", (m) => {
       recibo = m.historico.find((c) => c.id === antes.id) ?? null;
       para = cotacao = null;
     } else if (recibo) recibo = m.historico.find((c) => c.id === recibo.id) ?? null;
-    if (!antes || antes.situacao !== m.corrida?.situacao || !m.corrida) desenhar();
+    if (!antes || antes.situacao !== m.corrida?.situacao || !m.corrida || m.corrida.situacao === "procurando") desenhar();
     if (m.corrida && antes?.situacao !== m.corrida.situacao) enquadrarCorrida(m.corrida);
   }
 });
@@ -134,6 +134,9 @@ function corrida(c) {
   mostrar(
     el("h2", {}, titulo),
     c.situacao === "procurando" && el("div.faixa"),
+    c.situacao === "procurando" && el("p", {}, !estado.motoristas
+      ? "Nenhum motorista disponível a até 15 km agora. Seu pedido espera por 10 minutos."
+      : estado.motoristas === 1 ? "1 motorista recebeu seu pedido." : `${estado.motoristas} motoristas receberam seu pedido.`),
     m && el("div.lado", {},
       el("span", {}, m.carro, el("br"), el("span.nota", {}, m.media ? `Nota ${m.media.toFixed(1).replace(".", ",")}` : "Ainda sem avaliações")),
       el("span.chapa", {}, m.placa)),

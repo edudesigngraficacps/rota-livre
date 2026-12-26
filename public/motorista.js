@@ -1,8 +1,9 @@
-import { apagarDados, avisar, conectar, criarMapa, el, historico, km, minutos, mostrar, placaDeRua, reais, trajeto } from "/comum.js";
+import { apagarDados, avisar, conectar, criarMapa, el, historico, km, minutos, mostrar, ondeEstou, placaDeRua, reais, trajeto } from "/comum.js";
 
 const mapa = criarMapa();
 let estado = null, online = false, pos = null, ultimoEnvio = 0;
 let simular = new URLSearchParams(location.search).has("teste");
+let semLocal = false; // a pessoa negou a localização
 let vigia = null, relogio = null, caminho = [], fase = "";
 const ignoradas = new Set();
 
@@ -10,7 +11,7 @@ const enviar = conectar("motorista", (m) => {
   if (m.t === "cadastro") cadastro();
   if (m.t === "estado") {
     // Depois de uma queda, a conexão nova precisa saber que ainda estamos disponíveis
-    if (online && !m.online) { enviarPos(true); enviar({ t: "online", sim: true }); }
+    if (online && !m.online) { enviarPos(true); enviar({ t: "online", sim: true, teste: simular }); }
     const mudou = estado?.corrida?.id !== m.corrida?.id || estado?.corrida?.situacao !== m.corrida?.situacao;
     if (estado && m.ofertas.some((o) => !estado.ofertas.some((a) => a.id === o.id))) navigator.vibrate?.(200);
     estado = m;
@@ -21,7 +22,7 @@ const enviar = conectar("motorista", (m) => {
 });
 
 function enviarPos(ja = false) {
-  if (!pos || (!ja && Date.now() - ultimoEnvio < 2500)) return;
+  if (!pos || !estado || (!ja && Date.now() - ultimoEnvio < 2500)) return;
   ultimoEnvio = Date.now();
   enviar({ t: "pos", ...pos });
 }
@@ -33,24 +34,37 @@ function mover(p, ja) {
   enviarPos(ja);
 }
 
-function ficar(sim) {
+// Pede a localização ao abrir, como na página do passageiro
+ondeEstou().then((p) => { if (p && !pos) { mover(p, true); if (estado) desenhar(); } });
+
+async function ficar(sim) {
   online = sim;
+  if (sim) semLocal = false;
   clearInterval(relogio);
   if (vigia != null) navigator.geolocation.clearWatch(vigia);
   vigia = null;
+  enviarPos(true);
+  enviar({ t: "online", sim, teste: simular });
   if (sim && simular) {
-    if (!pos) mover(mapa.centro(), true);
     relogio = setInterval(passo, 1000);
+    if (!pos) {
+      const p = await ondeEstou();
+      if (!online) return;
+      if (!pos) mover(p ?? mapa.centro(), true);
+    }
   } else if (sim) {
     if (!navigator.geolocation) avisar("Este navegador não informa a localização. Use o modo de teste.");
     else vigia = navigator.geolocation.watchPosition(
-      (p) => mover({ lat: p.coords.latitude, lng: p.coords.longitude }),
-      () => avisar("Permita a localização no navegador ou use o modo de teste."),
+      (p) => { const primeira = !pos; mover({ lat: p.coords.latitude, lng: p.coords.longitude }); if (primeira && estado) desenhar(); },
+      (e) => {
+        if (e.code !== 1) return avisar("Ainda sem sinal de localização. Tentando de novo.");
+        ficar(false);
+        semLocal = true;
+        desenhar();
+      },
       { enableHighAccuracy: true, maximumAge: 3000 },
     );
   }
-  enviarPos(true);
-  enviar({ t: "online", sim });
 }
 
 // ---------- simulação, para testar sem sair do lugar ----------
@@ -62,6 +76,9 @@ function planejar() {
   fase = nova;
   caminho = [];
   if (!c) return;
+  // No teste, um pedido distante traz o carro para perto do passageiro
+  if (simular && pos && c.situacao === "aceita" && Math.hypot(pos.lat - c.de.lat, pos.lng - c.de.lng) > 0.03)
+    mover({ lat: c.de.lat + 0.006, lng: c.de.lng + 0.006 }, true);
   mapa.enquadrar([c.situacao === "viagem" ? c.para : c.de, pos]);
   if (!simular || !pos) return;
   if (c.situacao === "aceita") caminho = dividir([[pos.lng, pos.lat], [c.de.lng, c.de.lat]], 12);
@@ -121,15 +138,19 @@ function desenhar() {
   if (!online)
     return mostrar(
       el("h2", {}, `Olá, ${estado.eu.nome}`),
+      semLocal && el("p", {}, "O Chrome bloqueou sua localização. Toque no ícone ao lado do endereço do site, permita a localização e tente de novo. Para só testar, marque o modo de teste."),
       el("button", { type: "button", onclick: () => ficar(true) }, "Ficar disponível"),
       teste, historico(estado.historico, "Suas últimas corridas"), apagarDados(enviar),
     );
 
   const ofertas = estado.ofertas.filter((o) => !ignoradas.has(o.id));
   mostrar(
-    el("h2", {}, ofertas.length ? "Corridas perto de você" : "Esperando corridas"),
+    el("h2", {}, ofertas.length ? simular ? "Pedidos de corrida" : "Corridas perto de você" : "Esperando corridas"),
     !ofertas.length && el("div.faixa"),
-    !ofertas.length && el("p.nota", {}, simular ? "Toque no mapa para mudar a posição do carro." : "Deixe esta página aberta e a tela ligada."),
+    !ofertas.length && el("p.nota", {}, !pos
+      ? "Esperando sua localização. Se o Chrome perguntar, toque em Permitir."
+      : simular ? "Carro simulado: recebe pedidos de qualquer distância." : "Deixe esta página aberta e a tela ligada."),
+    !ofertas.length && estado.longe > 0 && el("p", {}, estado.longe === 1 ? "Há 1 pedido a mais de 15 km de você." : `Há ${estado.longe} pedidos a mais de 15 km de você.`),
     ofertas.map((o) => el("article.oferta", {},
       el("div.lado", {}, el("span.preco", {}, reais(o.preco)), el("span", {}, `${km(o.km)}, ${minutos(o.min)}`, el("small", {}, o.pagamento === "pix" ? "Pix" : "Dinheiro"))),
       trajeto(o),
