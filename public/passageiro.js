@@ -1,5 +1,5 @@
 import {
-  avisar, buscarLugar, compartilhar, conectar, contaSalva, criarChat, criarMapa, el, emergencia, estrelas, historico, km, minutos, mostrar, NOMES, nomeDoPonto, notas,
+  avisar, chegada, etapa, buscarLugar, compartilhar, conectar, contaSalva, criarChat, criarMapa, el, emergencia, estrelas, historico, km, minutos, mostrar, NOMES, nomeDoPonto, notas,
   ondeEstou, placaDeRua, reais, telaEntrada, topo, trajeto,
 } from "/comum.js";
 
@@ -17,7 +17,7 @@ const enviar = conectar("passageiro", (m) => {
   if (m.t === "msg") chat.receber(m);
   if (m.t === "erro" && cotacao === "calculando") { cotacao = null; para = null; desenhar(); }
   if (m.t === "cotacao" && m.pedido === pedido) { cotacao = m; desenhar(); }
-  if (m.t === "carro" && estado?.corrida) { estado.corrida.carro = m; mapa.marcar("carro", m); }
+  if (m.t === "carro" && estado?.corrida) { estado.corrida.carro = m; mapa.marcar("carro", m); tempo.textContent = chegada(estado.corrida, m); }
   if (m.t === "estado") {
     const antes = ultima;
     estado = m;
@@ -28,11 +28,12 @@ const enviar = conectar("passageiro", (m) => {
       recibo = m.historico.find((c) => c.id === antes.id) ?? null;
       para = cotacao = null;
     } else if (recibo) recibo = m.historico.find((c) => c.id === recibo.id) ?? null;
-    if (!antes || antes.situacao !== m.corrida?.situacao || !m.corrida || m.corrida.situacao === "procurando") desenhar();
+    if (!antes || antes.situacao !== m.corrida?.situacao || !m.corrida || !!antes.busca !== !!m.corrida.busca || m.corrida.situacao === "procurando") desenhar();
     if (m.corrida && antes?.situacao !== m.corrida.situacao) enquadrarCorrida(m.corrida);
   }
 });
 
+const tempo = el("p.tempo");
 const chat = criarChat("passageiro", enviar);
 
 ondeEstou().then(async (p) => {
@@ -110,7 +111,7 @@ function desenhar() {
   if (!estado) return;
   const c = estado.corrida;
   const visivel = c ?? (cotacao && cotacao !== "calculando" ? cotacao : null);
-  mapa.rota(visivel?.linha ?? null);
+  mapa.rota((c ? etapa(c) ?? c : visivel)?.linha ?? null);
   mapa.marcar("de", c?.de ?? (recibo ? null : de));
   mapa.marcar("para", c?.para ?? (recibo ? null : para));
   mapa.marcar("carro", c?.carro ?? null);
@@ -146,6 +147,7 @@ function confirmar(c) {
 }
 
 function corrida(c) {
+  tempo.textContent = c.motorista ? chegada(c, c.carro) : "";
   const m = c.motorista;
   const cancelar = el("button.perigo", { type: "button", onclick: () => confirm("Cancelar esta corrida?") && enviar({ t: "cancelar" }) }, "Cancelar corrida");
   const titulo = {
@@ -154,6 +156,7 @@ function corrida(c) {
   }[c.situacao];
   mostrar(
     el("h2", {}, titulo),
+    m && tempo,
     c.situacao === "procurando" && el("div.faixa"),
     c.situacao === "procurando" && el("p", {}, !estado.motoristas
       ? "Nenhum motorista disponível a até 15 km agora. Seu pedido espera por 10 minutos."

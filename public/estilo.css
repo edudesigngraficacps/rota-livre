@@ -136,3 +136,10 @@ form.linha { grid-template-columns: 1fr auto; }
 .etiqueta.vermelha { background: #fadcd9; color: #8c1d17; }
 .botoes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
 .botoes button { width: auto; min-height: 44px; font-size: .95rem; }
+
+.entrada #mapa { display: none; }
+.entrada.tela { display: block; overflow-y: auto; }
+.entrada #painel { max-height: none; max-width: 480px; margin: 0 auto; border: 0; padding: 32px 20px 48px; }
+.tempo { font-size: 1.15rem; font-weight: 600; color: var(--siga); }
+.tempo:empty { display: none; }
+.prazo { font-weight: 600; font-variant-numeric: tabular-nums; min-height: 1.45em; }

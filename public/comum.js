@@ -82,7 +82,7 @@ export function conectar(papel, tratar) {
       if (m.t === "token") memoria.gravar(chave, m.token);
       else if (m.t === "erro" || m.t === "aviso") { avisar(m.texto); tratar(m); }
       else if (m.t === "esquecido") { memoria.gravar(chave, null); location.href = papel === "admin" ? "/admin" : "/"; }
-      else tratar(m);
+      else { if (m.t === "estado") document.body.classList.remove("entrada"); tratar(m); }
     };
     ws.onclose = () => {
       clearInterval(pulso);
@@ -94,6 +94,34 @@ export function conectar(papel, tratar) {
   };
   abrir();
   return enviar;
+}
+
+// ---------- distância e chegada ----------
+
+export function distancia(a, b) {
+  const x = (b.lng - a.lng) * Math.cos((a.lat * Math.PI) / 180), y = b.lat - a.lat;
+  return Math.hypot(x, y) * 111.2;
+}
+/** Minutos que faltam, pela parte da linha que o carro ainda não percorreu. */
+export function falta(rota, pos) {
+  if (!rota?.linha?.length || !pos) return null;
+  const pontos = rota.linha.map(([lng, lat]) => ({ lng, lat }));
+  let total = 0, melhor = Infinity, feito = 0;
+  for (let i = 1; i < pontos.length; i++) {
+    const a = pontos[i - 1], b = pontos[i], d = distancia(a, b);
+    const k = Math.cos((a.lat * Math.PI) / 180), dx = (b.lng - a.lng) * k, dy = b.lat - a.lat;
+    const t = Math.max(0, Math.min(1, (((pos.lng - a.lng) * k * dx + (pos.lat - a.lat) * dy) / (dx * dx + dy * dy || 1))));
+    const longe = distancia(pos, { lng: a.lng + (b.lng - a.lng) * t, lat: a.lat + (b.lat - a.lat) * t });
+    if (longe < melhor) { melhor = longe; feito = total + d * t; }
+    total += d;
+  }
+  return total ? rota.min * (1 - feito / total) : 0;
+}
+/** Linha e tempo da etapa atual: até o passageiro ou até o destino. */
+export const etapa = (c) => (c.situacao === "aceita" ? c.busca : c);
+export function chegada(c, pos) {
+  const m = c.situacao === "chegou" ? null : falta(etapa(c), pos);
+  return m == null ? "" : m < 0.7 ? "Chegando" : `Cerca de ${minutos(m)}`;
 }
 
 // ---------- conta ----------
@@ -125,6 +153,7 @@ export function telaEntrada(papel, enviar, extra = {}, criando = false) {
   const carro = papel === "motorista" ? camposDoCarro() : {};
   const categoria = seletor();
   const campos = criando ? { nome, ...comuns, ...carro, ...(papel === "admin" && { codigo }) } : comuns;
+  document.body.classList.add("entrada");
   const trocar = (c) => telaEntrada(papel, enviar, extra, c);
   const titulo = { passageiro: "Peça sua corrida", motorista: "Dirija com a Rota Livre", admin: "Painel do administrador" }[papel];
   mostrar(

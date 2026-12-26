@@ -1,9 +1,10 @@
-import { avisar, criarMapa, el, mostrar, SERVIDOR, trajeto } from "/comum.js";
+import { avisar, chegada, criarMapa, el, etapa, mostrar, SERVIDOR, trajeto } from "/comum.js";
 
 const mapa = criarMapa();
 const busca = new URLSearchParams(location.search);
 const pedido = `${SERVIDOR}/api/acompanhar?${new URLSearchParams({ c: busca.get("c") ?? "", praca: busca.get("praca") ?? "principal" })}`;
 let situacao = null;
+const tempo = el("p.tempo");
 
 async function atualizar() {
   // Com a aba escondida não consulta, para poupar o limite gratuito
@@ -23,12 +24,14 @@ async function atualizar() {
     mapa.marcar("de", c.de);
     mapa.marcar("para", c.para);
     mapa.marcar("carro", c.carro);
+    tempo.textContent = chegada(c, c.carro);
+    mapa.rota((etapa(c) ?? c).linha);
     if (situacao !== c.situacao) {
       situacao = c.situacao;
-      mapa.rota(c.linha);
       mapa.enquadrar([c.de, c.para, c.carro]);
       mostrar(
         el("h2", {}, { aceita: `O motorista vai buscar ${c.passageiro}`, chegou: `O motorista está com ${c.passageiro}`, viagem: `${c.passageiro} está em viagem` }[c.situacao]),
+        tempo,
         c.motorista && el("div.lado", {}, el("span", {}, c.motorista.nome, el("br"), el("span.nota", {}, c.motorista.carro)), el("span.chapa", {}, c.motorista.placa)),
         trajeto(c), el("p.nota", {}, "O mapa atualiza a cada 5 segundos."));
     }

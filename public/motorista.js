@@ -1,5 +1,5 @@
 import {
-  avisar, conectar, contaSalva, criarChat, criarMapa, el, emergencia, estrelas, historico, km, minutos, mostrar, NOMES, notas, ondeEstou, placaDeRua, reais,
+  avisar, chegada, conectar, contaSalva, criarChat, criarMapa, distancia, el, etapa, emergencia, estrelas, historico, km, minutos, mostrar, NOMES, notas, ondeEstou, placaDeRua, reais,
   telaEntrada, topo, trajeto,
 } from "/comum.js";
 
@@ -10,6 +10,8 @@ let semLocal = false; // a pessoa negou a localização
 let vigia = null, relogio = null, caminho = [], fase = "";
 const ignoradas = new Set();
 let recibo = null;
+const tempo = el("p.tempo");
+const prazos = new Map(); // até quando cada pedido vale
 
 const enviar = conectar("motorista", (m) => {
   if (m.t === "cadastro") telaEntrada("motorista", enviar);
@@ -20,17 +22,54 @@ const enviar = conectar("motorista", (m) => {
     if (online && !m.online && m.eu.impedimento && !m.corrida) ficar(false);
     else if (online && !m.online) { enviarPos(true); enviar({ t: "online", sim: true, teste: simular }); }
     const mudou = estado?.corrida?.id !== m.corrida?.id || estado?.corrida?.situacao !== m.corrida?.situacao;
-    if (estado && m.ofertas.some((o) => !estado.ofertas.some((a) => a.id === o.id))) navigator.vibrate?.(200);
+    for (const o of m.ofertas) {
+      if (!prazos.has(o.id)) tocar();
+      prazos.set(o.id, Date.now() + o.resta);
+    }
     if (estado?.corrida && !m.corrida) recibo = m.historico.find((c) => c.id === estado.corrida.id) ?? null;
     else if (recibo) recibo = m.historico.find((c) => c.id === recibo.id) ?? null;
     estado = m;
     chat.definir(m.mensagens);
     if (!m.corrida) chat.fechar();
     if (m.corrida && !online) ficar(true);
-    if (mudou) planejar();
+    if (mudou || (m.corrida?.busca && !caminhoPronto)) planejar();
     desenhar();
   }
 });
+
+// ---------- som e tela ligada ----------
+
+let audio = null, telaLigada = null;
+/** O navegador só libera som depois de um toque: por isso é preparado em "Ficar disponível". */
+function prepararSom() {
+  try { audio ??= new AudioContext(); audio.resume(); } catch { /* sem som neste aparelho */ }
+}
+function tocar() {
+  navigator.vibrate?.([250, 120, 250]);
+  if (audio?.state !== "running") return;
+  for (let i = 0; i < 6; i++) {
+    const t = audio.currentTime + Math.floor(i / 2) * 0.9 + (i % 2) * 0.22;
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = i % 2 ? 880 : 660;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.4, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    o.connect(g).connect(audio.destination);
+    o.start(t);
+    o.stop(t + 0.22);
+  }
+}
+async function manterTela() {
+  try { if (online && !document.hidden) telaLigada = await navigator.wakeLock?.request("screen"); } catch { /* economia de bateria */ }
+}
+document.addEventListener("visibilitychange", manterTela);
+
+setInterval(() => {
+  for (const e of document.querySelectorAll("[data-pedido]")) {
+    const s = Math.max(0, Math.round((prazos.get(e.dataset.pedido) - Date.now()) / 1000));
+    e.textContent = s ? `Vale por ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "Pedido expirado";
+  }
+}, 1000);
 
 const chat = criarChat("motorista", enviar);
 
@@ -43,6 +82,7 @@ function mover(p, ja) {
   const primeira = !pos;
   pos = p;
   mapa.marcar("carro", p);
+  if (estado?.corrida) tempo.textContent = chegada(estado.corrida, p);
   if (primeira) mapa.ir(p);
   enviarPos(ja);
 }
@@ -52,7 +92,8 @@ ondeEstou().then((p) => { if (p && !pos) { mover(p, true); if (estado) desenhar(
 
 async function ficar(sim) {
   online = sim;
-  if (sim) semLocal = false;
+  if (sim) { semLocal = false; manterTela(); }
+  else telaLigada?.release().catch(() => {});
   clearInterval(relogio);
   if (vigia != null) navigator.geolocation.clearWatch(vigia);
   vigia = null;
@@ -82,19 +123,22 @@ async function ficar(sim) {
 
 // ---------- simulação, para testar sem sair do lugar ----------
 
+let caminhoPronto = false;
 function planejar() {
   const c = estado.corrida;
-  const nova = c ? c.id + c.situacao : "";
+  const nova = c ? c.id + c.situacao + !!c.busca : "";
   if (nova === fase) return;
   fase = nova;
+  caminhoPronto = !!c?.busca;
   caminho = [];
   if (!c) return;
   // No teste, um pedido distante traz o carro para perto do passageiro
   if (simular && pos && c.situacao === "aceita" && Math.hypot(pos.lat - c.de.lat, pos.lng - c.de.lng) > 0.03)
     mover({ lat: c.de.lat + 0.006, lng: c.de.lng + 0.006 }, true);
+  if (c.situacao === "aceita" && !c.busca) enviar({ t: "rota" });
   mapa.enquadrar([c.situacao === "viagem" ? c.para : c.de, pos]);
   if (!simular || !pos) return;
-  if (c.situacao === "aceita") caminho = dividir([[pos.lng, pos.lat], [c.de.lng, c.de.lat]], 12);
+  if (c.situacao === "aceita" && c.busca) caminho = dividir(c.busca.linha, 12);
   if (c.situacao === "viagem") caminho = dividir(c.linha, 20);
 }
 /** Pontos igualmente espaçados ao longo da linha. */
@@ -121,7 +165,7 @@ mapa.aoTocar((p) => {
 
 function desenhar() {
   const c = estado.corrida;
-  mapa.rota(c?.linha ?? null);
+  mapa.rota(c ? (etapa(c) ?? c).linha : null);
   mapa.marcar("de", c?.de);
   mapa.marcar("para", c?.para);
   if (c) return corrida(c);
@@ -138,7 +182,7 @@ function desenhar() {
       estado.eu.impedimento && el("p.alerta", {}, estado.eu.impedimento),
       ganhos(),
       semLocal && el("p", {}, "O Chrome bloqueou sua localização. Toque no ícone ao lado do endereço do site, permita a localização e tente de novo. Para só testar, marque o modo de teste."),
-      el("button", { type: "button", disabled: !!estado.eu.impedimento, onclick: () => ficar(true) }, "Ficar disponível"),
+      el("button", { type: "button", disabled: !!estado.eu.impedimento, onclick: () => { prepararSom(); ficar(true); } }, "Ficar disponível"),
       teste, historico(estado.historico, "Suas últimas corridas"),
     );
 
@@ -150,9 +194,11 @@ function desenhar() {
       ? "Esperando sua localização. Se o Chrome perguntar, toque em Permitir."
       : simular ? "Carro simulado: recebe pedidos de qualquer distância." : "Deixe esta página aberta e a tela ligada."),
     !ofertas.length && estado.longe > 0 && el("p", {}, estado.longe === 1 ? "Há 1 pedido a mais de 15 km de você." : `Há ${estado.longe} pedidos a mais de 15 km de você.`),
+    el("div.lado", {}, el("span", {}, "Ganhos de hoje"), el("b", {}, reais(estado.ganhos.hoje.total))),
     ofertas.map((o) => el("article.oferta", {},
       el("div.lado", {}, el("span.preco", {}, reais(o.preco)), el("span", {}, `${km(o.km)}, ${minutos(o.min)}`, el("small", {}, `${NOMES[o.categoria]}, ${o.pagamento === "pix" ? "Pix" : "dinheiro"}`))),
       trajeto(o),
+      el("p.prazo", { "data-pedido": o.id }, ""),
       el("p.nota", {}, `${o.passageiro.nome} está a ${km(o.ate)} de você, em linha reta. ${estrelas(o.passageiro.media)}.`),
       el("div.escolha", {},
         el("button.claro", { type: "button", style: "box-shadow:none;background:var(--calcada)", onclick: () => { ignoradas.add(o.id); desenhar(); } }, "Ignorar"),
@@ -182,6 +228,7 @@ function mostrarRecibo() {
 }
 
 function corrida(c) {
+  tempo.textContent = chegada(c, pos);
   const apoio = el("div.escolha.acoes", {}, chat.botao, el("button.claro", { type: "button", onclick: () => emergencia(c) }, "Emergência"));
   const destino = c.situacao === "viagem" ? c.para : c.de;
   const navegar = el("a.botao.claro", { href: `https://www.google.com/maps/dir/?api=1&destination=${destino.lat},${destino.lng}&travelmode=driving`, target: "_blank", rel: "noopener" }, "Abrir no Google Maps");
@@ -189,7 +236,7 @@ function corrida(c) {
   const valor = el("div.lado", {}, el("span", {}, c.pagamento === "pix" ? "Receber em Pix" : "Receber em dinheiro"), el("b", {}, reais(c.preco)));
 
   if (c.situacao === "aceita")
-    return mostrar(el("h2", {}, `Busque ${c.passageiro.nome}`), placaDeRua("Partida", c.de), valor,
+    return mostrar(el("h2", {}, `Busque ${c.passageiro.nome}`), tempo, placaDeRua("Partida", c.de), valor,
       el("button", { type: "button", onclick: () => enviar({ t: "cheguei" }) }, "Cheguei ao local"), apoio, navegar, cancelar);
   if (c.situacao === "chegou") {
     const codigo = el("input", { required: true, inputMode: "numeric", maxLength: 4, pattern: "[0-9]{4}", autocomplete: "off" });
@@ -198,6 +245,6 @@ function corrida(c) {
         el("label", {}, "Código de 4 números", codigo), el("button", {}, "Iniciar viagem")),
       placaDeRua("Destino", c.para), valor, apoio, cancelar);
   }
-  mostrar(el("h2", {}, `Em viagem com ${c.passageiro.nome}`), placaDeRua("Destino", c.para), valor,
-    el("button", { type: "button", onclick: () => confirm("Encerrar a viagem?") && enviar({ t: "encerrar" }) }, "Encerrar viagem"), apoio, navegar);
+  mostrar(el("h2", {}, `Em viagem com ${c.passageiro.nome}`), tempo, placaDeRua("Destino", c.para), valor,
+    el("button", { type: "button", onclick: () => confirm(pos && distancia(pos, c.para) > 0.5 ? `Você ainda está a ${km(distancia(pos, c.para))} do destino. Encerrar mesmo assim?` : "Encerrar a viagem?") && enviar({ t: "encerrar" }) }, "Encerrar viagem"), apoio, navegar);
 }

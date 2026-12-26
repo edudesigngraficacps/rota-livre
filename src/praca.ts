@@ -117,7 +117,7 @@ export class Praca extends DurableObject<Env> {
     const d = JSON.parse(c.dados);
     const m = this.pessoa(c.motorista);
     return {
-      situacao: c.situacao as string, de: d.de, para: d.para, linha: d.linha, carro: this.posicaoDe(c.motorista),
+      situacao: c.situacao as string, de: d.de, para: d.para, linha: d.linha, min: d.min as number, carro: this.posicaoDe(c.motorista), busca: d.busca ?? null,
       passageiro: String(this.pessoa(c.passageiro)?.nome ?? "Passageiro"),
       motorista: m ? { nome: String(m.nome), carro: String(m.carro), placa: String(m.placa) } : null,
     };
@@ -169,6 +169,7 @@ export class Praca extends DurableObject<Env> {
       if (m.t === "esquecer") return this.esquecer(s);
       if (m.t === "msg") return this.conversar(s, m);
       if (s.papel === "passageiro") await this.doPassageiro(ws, s, eu, m);
+      else if (m.t === "rota") await this.rotaDeBusca(s);
       else this.doMotorista(ws, s, eu, m);
     } catch (e) {
       if (!(e instanceof Aviso)) console.error(e);
@@ -419,6 +420,19 @@ export class Praca extends DurableObject<Env> {
 
   // ---------- motorista ----------
 
+  /** Caminho do carro até o passageiro, calculado uma vez por aceite. */
+  private async rotaDeBusca(s: Sessao) {
+    const c = this.corridaAtiva(s);
+    if (c?.situacao !== "aceita" || !s.pos || JSON.parse(c.dados).busca) return;
+    const { km, min, linha } = await calcularTrajeto(this.env, s.pos, JSON.parse(c.dados).de);
+    // A corrida pode ter mudado enquanto o serviço de rotas respondia
+    const ok = this.sql(
+      "UPDATE corridas SET dados=json_set(dados,'$.busca',json(?)) WHERE id=? AND motorista=? AND situacao='aceita' RETURNING passageiro",
+      JSON.stringify({ km, min, linha }), c.id, s.uid,
+    )[0];
+    if (ok) for (const { ws } of this.conexoes((x) => x.uid === s.uid || x.uid === ok.passageiro)) this.atualizar(ws);
+  }
+
   private doMotorista(ws: WebSocket, s: Sessao, eu: Linha, m: any) {
     const c = this.corridaAtiva(s);
     switch (m.t) {
@@ -487,7 +501,7 @@ export class Praca extends DurableObject<Env> {
         // Volta para a fila, com novo prazo, novo código e novo link
         this.sql("DELETE FROM mensagens WHERE corrida=?", c.id);
         this.sql(
-          "UPDATE corridas SET situacao='procurando', motorista=NULL, tentativas=0, criado=?, codigo=?, acompanhar=? WHERE id=?",
+          "UPDATE corridas SET situacao='procurando', motorista=NULL, dados=json_remove(dados,'$.busca'), tentativas=0, criado=?, codigo=?, acompanhar=? WHERE id=?",
           Date.now(), novoCodigo(), crypto.randomUUID(), c.id,
         );
         this.ctx.waitUntil(this.ctx.storage.setAlarm(Date.now() + ESPERA_MS + 1000));
@@ -658,7 +672,7 @@ export class Praca extends DurableObject<Env> {
     const historico = this.sql(
       `SELECT * FROM corridas WHERE ${papel}=? AND situacao='concluida' ORDER BY criado DESC LIMIT 20`, s.uid,
     ).map((c) => {
-      const { linha, acompanhar, ...resto } = this.montar(c, papel) as any;
+      const { linha, busca, acompanhar, ...resto } = this.montar(c, papel) as any;
       return resto;
     });
     const mensagens = ativa?.motorista
@@ -678,7 +692,7 @@ export class Praca extends DurableObject<Env> {
         .filter((c) => s.teste || atende(p.categoria, c.categoria))
         .map((c) => {
           const { linha, ...r } = this.montar(c, "motorista") as any;
-          return { ...r, ate: distanciaKm(s.pos!, r.de) };
+          return { ...r, ate: distanciaKm(s.pos!, r.de), resta: c.criado + ESPERA_MS - Date.now() };
         })
         .sort((a, b) => a.ate - b.ate);
       const alcance = todas.filter((o) => s.teste || o.ate <= RAIO_KM);
