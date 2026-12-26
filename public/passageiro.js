@@ -1,17 +1,20 @@
 import {
-  apagarDados, avisar, buscarLugar, conectar, criarMapa, el, historico, km, minutos, mostrar, nomeDoPonto, ondeEstou, placaDeRua, reais, trajeto,
+  avisar, buscarLugar, compartilhar, conectar, contaSalva, criarChat, criarMapa, el, emergencia, estrelas, historico, km, minutos, mostrar, NOMES, nomeDoPonto, notas,
+  ondeEstou, placaDeRua, reais, telaEntrada, topo, trajeto,
 } from "/comum.js";
 
 const mapa = criarMapa();
 let estado = null;
 let de = null, para = null, cotacao = null, pedido = 0;
 let campo = "para"; // qual endereço o toque no mapa define
-let pagamento = "pix";
+let pagamento = "pix", categoria = "economico";
 let ultima = null; // corrida que estava em andamento, para mostrar o recibo
 let recibo = null;
 
 const enviar = conectar("passageiro", (m) => {
-  if (m.t === "cadastro") cadastro();
+  if (m.t === "cadastro") telaEntrada("passageiro", enviar);
+  if (m.t === "salvo") contaSalva();
+  if (m.t === "msg") chat.receber(m);
   if (m.t === "erro" && cotacao === "calculando") { cotacao = null; para = null; desenhar(); }
   if (m.t === "cotacao" && m.pedido === pedido) { cotacao = m; desenhar(); }
   if (m.t === "carro" && estado?.corrida) { estado.corrida.carro = m; mapa.marcar("carro", m); }
@@ -19,6 +22,8 @@ const enviar = conectar("passageiro", (m) => {
     const antes = ultima;
     estado = m;
     ultima = m.corrida;
+    chat.definir(m.mensagens);
+    if (!m.corrida) chat.fechar();
     if (antes && !m.corrida) {
       recibo = m.historico.find((c) => c.id === antes.id) ?? null;
       para = cotacao = null;
@@ -27,6 +32,8 @@ const enviar = conectar("passageiro", (m) => {
     if (m.corrida && antes?.situacao !== m.corrida.situacao) enquadrarCorrida(m.corrida);
   }
 });
+
+const chat = criarChat("passageiro", enviar);
 
 ondeEstou().then(async (p) => {
   if (!p) return avisar("Sem acesso à sua localização. Busque ou toque no mapa para definir a partida.");
@@ -55,13 +62,23 @@ function enquadrarCorrida(c) {
   mapa.enquadrar([c.de, c.situacao === "aceita" && c.carro ? c.carro : c.para]);
 }
 
-function cadastro() {
-  const nome = el("input", { required: true, maxLength: 40, autocomplete: "given-name" });
-  mostrar(
-    el("h2", {}, "Como o motorista deve chamar você?"),
-    el("form", { onsubmit: (e) => { e.preventDefault(); enviar({ t: "entrar", papel: "passageiro", nome: nome.value }); } },
-      el("label", {}, "Nome", nome), el("button", {}, "Continuar")),
-  );
+/** Casa, trabalho e destinos recentes: um toque define o destino. */
+function atalhos() {
+  const { casa, trabalho } = estado.eu.favoritos;
+  const vistos = new Set([casa?.nome, trabalho?.nome]);
+  const recentes = estado.historico.map((c) => c.para).filter((p) => !vistos.has(p.nome) && vistos.add(p.nome)).slice(0, 3);
+  const itens = [casa && ["Casa", casa], trabalho && ["Trabalho", trabalho], ...recentes.map((p) => [p.nome, p])].filter(Boolean);
+  if (!itens.length) return null;
+  return el("ul.lista", {}, itens.map(([rotulo, p]) => el("li", {},
+    el("button", { type: "button", onclick: () => definir("para", p) }, rotulo, rotulo !== p.nome && el("small", {}, p.nome)))));
+}
+function salvarDestino(lugar) {
+  const f = estado.eu.favoritos;
+  const b = (tipo, rotulo) => el("button.claro", {
+    type: "button", disabled: f[tipo]?.nome === lugar.nome,
+    onclick: () => { enviar({ t: "favorito", tipo, lugar }); avisar(`Salvo como ${rotulo}.`); },
+  }, rotulo);
+  return el("details", {}, el("summary", {}, "Salvar este destino"), el("div.escolha.acoes", {}, b("casa", "Casa"), b("trabalho", "Trabalho")));
 }
 
 function campoDeBusca(qual, rotulo, valor) {
@@ -102,12 +119,13 @@ function desenhar() {
   if (visivel) return confirmar(visivel);
 
   mostrar(
-    el("h2", {}, `Para onde, ${estado.eu.nome}?`),
+    topo(`Para onde, ${estado.eu.nome}?`, estado.eu, "passageiro", enviar),
+    estado.eu.impedimento && el("p.alerta", {}, estado.eu.impedimento),
     campoDeBusca("de", "Partida", de),
     campoDeBusca("para", "Destino", para),
+    atalhos(),
     cotacao === "calculando" ? el("p.nota", {}, "Calculando o preço...") : el("p.nota", {}, "Você também pode tocar no mapa."),
     historico(estado.historico, "Suas últimas corridas"),
-    apagarDados(enviar),
   );
 }
 
@@ -115,11 +133,14 @@ function confirmar(c) {
   mapa.enquadrar([c.de, c.para]);
   const opcao = (id, nome) => el("button", { type: "button", "aria-pressed": String(pagamento === id), onclick: () => { pagamento = id; confirmar(c); } }, nome);
   mostrar(
-    el("div.lado", {}, el("span.preco", {}, reais(c.preco)), el("span", {}, `${km(c.km)}, ${minutos(c.min)}`)),
+    el("div.lado", {}, el("h2", {}, "Escolha como ir"), el("span", {}, `${km(c.km)}, ${minutos(c.min)}`)),
+    el("div.categorias", {}, Object.entries(c.precos).map(([id, preco]) =>
+      el("button", { type: "button", "aria-pressed": String(categoria === id), onclick: () => { categoria = id; confirmar(c); } }, el("span", {}, NOMES[id]), el("b", {}, reais(preco))))),
     trajeto(c),
     c.estimado && el("p.nota", {}, "O serviço de rotas não respondeu. Distância e preço são estimados."),
     el("div.escolha", {}, opcao("pix", "Pix"), opcao("dinheiro", "Dinheiro")),
-    el("button", { type: "button", onclick: (e) => { e.target.disabled = true; enviar({ t: "pedir", pagamento }); setTimeout(() => (e.target.disabled = false), 3000); } }, "Pedir corrida"),
+    el("button", { type: "button", onclick: (e) => { e.target.disabled = true; enviar({ t: "pedir", pagamento, categoria }); setTimeout(() => (e.target.disabled = false), 3000); } }, `Pedir ${NOMES[categoria]}`),
+    salvarDestino(c.para),
     el("button.texto", { type: "button", onclick: () => { para = cotacao = null; campo = "para"; desenhar(); } }, "Mudar o destino"),
   );
 }
@@ -138,11 +159,14 @@ function corrida(c) {
       ? "Nenhum motorista disponível a até 15 km agora. Seu pedido espera por 10 minutos."
       : estado.motoristas === 1 ? "1 motorista recebeu seu pedido." : `${estado.motoristas} motoristas receberam seu pedido.`),
     m && el("div.lado", {},
-      el("span", {}, m.carro, el("br"), el("span.nota", {}, m.media ? `Nota ${m.media.toFixed(1).replace(".", ",")}` : "Ainda sem avaliações")),
+      el("span", {}, m.carro, el("br"), el("span.nota", {}, estrelas(m.media))),
       el("span.chapa", {}, m.placa)),
     ["aceita", "chegou"].includes(c.situacao) && el("div", {}, el("p", {}, "Diga este código ao entrar no carro"), el("p.codigo", {}, c.codigo)),
+    m && el("div.escolha.acoes", {}, chat.botao,
+      c.acompanhar && el("button.claro", { type: "button", onclick: () => compartilhar(c) }, "Compartilhar")),
     c.situacao === "viagem" ? placaDeRua("Destino", c.para) : trajeto(c),
-    el("div.lado", {}, el("span", {}, c.pagamento === "pix" ? "Pagamento em Pix" : "Pagamento em dinheiro"), el("b", {}, reais(c.preco))),
+    el("div.lado", {}, el("span", {}, `${NOMES[c.categoria]}, ${c.pagamento === "pix" ? "Pix" : "dinheiro"}`), el("b", {}, reais(c.preco))),
+    m && el("button.perigo", { type: "button", onclick: () => emergencia(c) }, "Emergência"),
     c.situacao !== "viagem" && cancelar,
   );
 }
@@ -160,8 +184,7 @@ function mostrarRecibo() {
       : el("p", {}, "Pague em dinheiro ao motorista."),
     c.nota
       ? el("p", {}, `Você deu nota ${c.nota}.`)
-      : el("div.grupo", {}, el("p", {}, "Que nota você dá para a viagem?"),
-          el("div.notas", {}, [1, 2, 3, 4, 5].map((n) => el("button", { type: "button", "aria-label": `Nota ${n}`, onclick: () => enviar({ t: "avaliar", id: c.id, nota: n }) }, n)))),
+      : notas(c.id, "Que nota você dá para a viagem?", enviar),
     el("button", { type: "button", onclick: () => { recibo = null; desenhar(); } }, "Pedir outra corrida"),
   );
 }

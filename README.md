@@ -18,6 +18,17 @@ npm run dev
 
 O `?teste` faz o carro andar sozinho. Sem ele, o app usa a localização real e só mostra pedidos a até 15 km.
 
+## O que o app faz
+
+- **Passageiro:** busca de endereço ou toque no mapa, preço por categoria (Econômico, Conforto, Moto), Pix ou dinheiro, casa, trabalho e destinos recentes, motorista no mapa em tempo real, código de embarque, chat, link para acompanhar a viagem, emergência, avaliação e histórico.
+- **Motorista:** pedidos por distância e categoria, chat, navegação externa, ganhos de hoje, 7 e 30 dias, avaliação do passageiro.
+- **Administrador (`/admin`):** aprovar e bloquear, corridas ao vivo, cancelar corrida, tarifa, senha nova para quem esqueceu.
+- **Conta:** celular e senha, em qualquer aparelho. O número não é verificado por SMS.
+
+## Criar o administrador
+
+Defina o segredo `ADMIN_CODIGO` (`npx wrangler secret put ADMIN_CODIGO`, ou no arquivo `.dev.vars` para testar no computador) e abra `/admin`. O código serve só para criar o primeiro administrador de cada praça. Depois disso, motoristas novos precisam de aprovação.
+
 ## Publicar no Cloudflare
 
 1. Suba esta pasta para um repositório no GitHub.
@@ -28,7 +39,7 @@ Depois disso, cada envio para a branch principal publica de novo. O banco é cri
 
 ## Ajustar
 
-- **Tarifa:** `TARIFA_*` em `wrangler.jsonc`, em centavos.
+- **Tarifa:** no painel `/admin`. Os valores iniciais ficam em `TARIFA_*`, no `wrangler.jsonc`, em centavos.
 - **Cidades ou grupos separados:** use `?praca=campinas` nas duas páginas. Cada praça tem cadastros e corridas próprios.
 - **Mapas:** `BUSCA_URL` e `ROTAS_URL` em `wrangler.jsonc`.
 
@@ -45,10 +56,10 @@ Depois disso, cada envio para a branch principal publica de novo. O banco é cri
 
 ## O que falta antes de transportar pessoas de verdade
 
-- Verificar identidade, CNH e veículo. Hoje qualquer pessoa pode se cadastrar.
-- Login recuperável. Hoje o cadastro fica no navegador: limpar os dados do site perde o acesso.
+- Conferir identidade, CNH e veículo. O painel aprova o motorista, mas não recebe documentos.
+- Verificar o celular por SMS, que é um serviço pago.
 - Limite de pedidos por pessoa, contra abuso.
-- Botão de emergência e canal de suporte.
+- Canal de suporte.
 - Política de privacidade (LGPD) e regras do município para transporte por aplicativo.
 
 As corridas são apagadas depois de 90 dias, e cada pessoa pode apagar os próprios dados.

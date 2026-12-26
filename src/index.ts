@@ -14,6 +14,12 @@ export default {
       return env.PRACA.getByName(praca).fetch(req);
     }
     try {
+      if (url.pathname === "/api/acompanhar") {
+        const praca = (url.searchParams.get("praca") || "principal").toLowerCase();
+        const chave = url.searchParams.get("c") ?? "";
+        if (!/^[a-z0-9-]{1,40}$/.test(praca) || !/^[0-9a-f-]{36}$/.test(chave)) return Response.json(null);
+        return Response.json(await env.PRACA.getByName(praca).acompanhar(chave), { headers: { "Cache-Control": "no-store" } });
+      }
       if (url.pathname === "/api/buscar") {
         const q = (url.searchParams.get("q") ?? "").trim().slice(0, 120);
         return Response.json(q.length < 3 ? [] : await buscar(env, q, ponto));

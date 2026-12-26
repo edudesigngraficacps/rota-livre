@@ -82,7 +82,7 @@ details > * + * { margin-top: 10px; }
 .carro { width: 34px; height: 34px; }
 
 #aviso {
-  position: fixed; left: 50%; top: 16px; transform: translateX(-50%); z-index: 9; width: max-content; max-width: calc(100% - 32px);
+  position: fixed; inset: 16px auto auto 50%; margin: 0; border: 0; transform: translateX(-50%); z-index: 9; width: max-content; max-width: calc(100% - 32px);
   background: var(--asfalto); color: #fff; padding: 11px 16px; border-radius: 6px; visibility: hidden;
 }
 #aviso.ver { visibility: visible; }
@@ -91,3 +91,48 @@ details > * + * { margin-top: 10px; }
 .faixa { height: 8px; background: repeating-linear-gradient(90deg, var(--faixa) 0 28px, var(--asfalto) 28px 48px); background-size: 48px; animation: andar 1s linear infinite; border-radius: 2px; }
 @keyframes andar { to { background-position: 48px 0; } }
 @media (prefers-reduced-motion: reduce) { .faixa { animation: none; } }
+
+select { font: inherit; min-height: 48px; width: 100%; padding: 10px 12px; border: 1.5px solid #8b939f; border-radius: 6px; background: #fff; color: inherit; }
+button.conta { width: auto; min-height: 44px; padding: 6px 14px; background: var(--calcada); }
+button.fechar { width: 44px; min-height: 44px; padding: 0; font-size: 1.6rem; line-height: 1; background: none; }
+.alerta { background: #fff3cc; border-left: 5px solid var(--faixa); padding: 11px 13px; }
+.discreto { color: #fff; text-align: center; padding: 10px; }
+
+.categorias { display: grid; gap: 6px; }
+.categorias button { display: flex; justify-content: space-between; background: #fff; box-shadow: inset 0 0 0 1.5px #8b939f; }
+.categorias button[aria-pressed=true] { background: #e4eafa; box-shadow: inset 0 0 0 3px var(--placa); }
+.escolha.acoes button { background: var(--calcada); box-shadow: none; padding: 11px 8px; }
+.escolha.acoes button.novo { background: var(--faixa); }
+.ganhos { background: var(--placa); color: #fff; border-radius: 8px; padding: 16px; display: grid; gap: 8px; }
+.ganhos .historico { margin: 4px 0 0; }
+.ganhos .historico li { border-color: #ffffff55; }
+
+dialog { border: 0; border-radius: 10px; padding: 20px; width: min(440px, calc(100% - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; color: inherit; }
+dialog[open] { display: grid; gap: 14px; align-content: start; }
+dialog::backdrop { background: #12192ab3; }
+.botao.socorro { background: var(--pare); color: #fff; }
+.conversa { height: 34dvh; overflow-y: auto; display: grid; gap: 8px; align-content: start; }
+.conversa p { justify-self: start; max-width: 82%; padding: 8px 12px; border-radius: 8px; background: var(--calcada); overflow-wrap: anywhere; }
+.conversa p.minha { justify-self: end; background: var(--placa); color: #fff; }
+.conversa p.nota { background: none; padding: 0; }
+.rapidas { display: grid; gap: 6px; }
+.rapidas button { min-height: 44px; font-weight: 500; padding: 8px; }
+form.linha { grid-template-columns: 1fr auto; }
+
+.gestao #painel { max-width: 980px; max-height: none; margin: 0 auto; border: 0; padding: 24px 18px 48px; }
+.gestao form { max-width: 440px; width: 100%; }
+.resumo { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 24px; margin: 0; border-block: 3px solid var(--placa); }
+.resumo div { padding: 12px 0; }
+.resumo dt { color: var(--cinza); font-size: .9rem; }
+.resumo dd { margin: 0; font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.abas { display: flex; flex-wrap: wrap; gap: 6px; }
+.abas button { width: auto; min-height: 44px; background: var(--calcada); }
+.abas button[aria-pressed=true] { background: var(--placa); color: #fff; }
+.ficha { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 16px; padding: 14px 0; border-bottom: 1px solid #d5dae1; }
+.etiquetas { display: grid; gap: 5px; justify-items: end; align-content: start; }
+.etiqueta { font-size: .85rem; font-weight: 600; padding: 2px 9px; border-radius: 4px; background: var(--calcada); }
+.etiqueta.verde { background: #d8efe2; color: #0d5230; }
+.etiqueta.amarela { background: #ffeba8; }
+.etiqueta.vermelha { background: #fadcd9; color: #8c1d17; }
+.botoes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.botoes button { width: auto; min-height: 44px; font-size: .95rem; }

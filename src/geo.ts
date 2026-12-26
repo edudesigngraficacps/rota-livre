@@ -7,6 +7,8 @@ export interface Env {
   TARIFA_KM: string;
   TARIFA_MIN: string;
   TARIFA_MINIMA: string;
+  /** Segredo de uso único para criar o administrador. */
+  ADMIN_CODIGO?: string;
 }
 
 export interface Ponto {
@@ -65,9 +67,22 @@ export async function calcularTrajeto(env: Env, a: Ponto, b: Ponto): Promise<Tra
   return { km, min: (km / 25) * 60, linha: [[a.lng, a.lat], [b.lng, b.lat]], estimado: true };
 }
 
-export function calcularPreco(env: Env, t: Trajeto): number {
-  const total = Number(env.TARIFA_BASE) + Number(env.TARIFA_KM) * t.km + Number(env.TARIFA_MIN) * t.min;
-  return Math.max(Number(env.TARIFA_MINIMA), Math.round(total / 10) * 10);
+export const CATEGORIAS = { economico: 1, conforto: 1.35, moto: 0.65 } as const;
+export type Categoria = keyof typeof CATEGORIAS;
+export const lerCategoria = (v: unknown): Categoria => (v === "conforto" || v === "moto" ? v : "economico");
+
+/** Valores em centavos. */
+export interface Tarifa {
+  base: number;
+  km: number;
+  min: number;
+  minima: number;
+}
+
+export function calcularPrecos(t: Tarifa, r: Trajeto): Record<Categoria, number> {
+  const total = Math.max(t.minima, t.base + t.km * r.km + t.min * r.min);
+  const preco = (c: Categoria) => Math.round((total * CATEGORIAS[c]) / 10) * 10;
+  return { economico: preco("economico"), conforto: preco("conforto"), moto: preco("moto") };
 }
 
 function paraLugar(f: any): Lugar & { detalhe: string } {

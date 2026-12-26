@@ -28,6 +28,8 @@ export function avisar(texto) {
   const a = document.getElementById("aviso");
   a.textContent = texto;
   a.classList.add("ver");
+  // Camada superior: aparece também sobre as janelas abertas
+  if (a.showPopover) { a.popover = "manual"; a.hidePopover(); a.showPopover(); }
   clearTimeout(relogioAviso);
   relogioAviso = setTimeout(() => a.classList.remove("ver"), 5000);
 }
@@ -61,6 +63,7 @@ export function conectar(papel, tratar) {
   let ws, espera = 500, pulso, caiu = false;
 
   const enviar = (m) => {
+    if (m.t === "sair") m.token = memoria.ler(chave);
     if (ws?.readyState === 1) ws.send(JSON.stringify(m));
     else if (m.t !== "pos") avisar("Sem conexão. Tentando de novo.");
   };
@@ -78,7 +81,7 @@ export function conectar(papel, tratar) {
       const m = JSON.parse(data);
       if (m.t === "token") memoria.gravar(chave, m.token);
       else if (m.t === "erro" || m.t === "aviso") { avisar(m.texto); tratar(m); }
-      else if (m.t === "esquecido") { memoria.gravar(chave, null); location.href = "/"; }
+      else if (m.t === "esquecido") { memoria.gravar(chave, null); location.href = papel === "admin" ? "/admin" : "/"; }
       else tratar(m);
     };
     ws.onclose = () => {
@@ -93,8 +96,149 @@ export function conectar(papel, tratar) {
   return enviar;
 }
 
-export const apagarDados = (enviar) =>
-  el("button.texto", { type: "button", onclick: () => confirm("Apagar seu cadastro e suas corridas?") && enviar({ t: "esquecer" }) }, "Apagar meus dados");
+// ---------- conta ----------
+
+export const NOMES = { economico: "Econômico", conforto: "Conforto", moto: "Moto" };
+export const estrelas = (n) => (n ? `Nota ${n.toFixed(1).replace(".", ",")}` : "Ainda sem avaliações");
+
+const campo = (rotulo, props) => { const i = el("input", props); return { i, rotulo: el("label", {}, rotulo, i) }; };
+const seletor = (valor) => {
+  const s = el("select", {}, Object.entries(NOMES).map(([v, n]) => el("option", { value: v }, n)));
+  s.value = valor ?? "economico";
+  return s;
+};
+const camposDoCarro = (eu = {}) => ({
+  carro: campo("Veículo e cor", { required: true, maxLength: 40, placeholder: "Onix prata", value: eu.carro ?? "" }),
+  placa: campo("Placa", { required: true, maxLength: 8, placeholder: "ABC1D23", autocapitalize: "characters", value: eu.placa ?? "" }),
+  pix: campo("Chave Pix", { maxLength: 80, placeholder: "Opcional", value: eu.pix ?? "" }),
+});
+const valores = (c) => Object.fromEntries(Object.entries(c).map(([k, x]) => [k, x.i.value]));
+
+/** Entrar ou criar conta, com celular e senha. */
+export function telaEntrada(papel, enviar, extra = {}, criando = false) {
+  const comuns = {
+    telefone: campo("Celular com DDD", { required: true, type: "tel", autocomplete: "tel-national", placeholder: "11 91234-5678" }),
+    senha: campo("Senha", { required: true, type: "password", minLength: criando ? 8 : 1, autocomplete: criando ? "new-password" : "current-password" }),
+  };
+  const nome = campo("Nome", { required: true, maxLength: 40, autocomplete: "given-name" });
+  const codigo = campo("Código de ativação", { required: true, autocomplete: "off" });
+  const carro = papel === "motorista" ? camposDoCarro() : {};
+  const categoria = seletor();
+  const campos = criando ? { nome, ...comuns, ...carro, ...(papel === "admin" && { codigo }) } : comuns;
+  const trocar = (c) => telaEntrada(papel, enviar, extra, c);
+  const titulo = { passageiro: "Peça sua corrida", motorista: "Dirija com a Rota Livre", admin: "Painel do administrador" }[papel];
+  mostrar(
+    el("h2", {}, titulo),
+    (papel !== "admin" || extra.semAdmin) && el("div.escolha", {},
+      el("button", { type: "button", "aria-pressed": String(!criando), onclick: () => trocar(false) }, "Entrar"),
+      el("button", { type: "button", "aria-pressed": String(criando), onclick: () => trocar(true) }, "Criar conta")),
+    el("form", { onsubmit: (e) => { e.preventDefault(); enviar({ t: criando ? "criar" : "login", papel, categoria: categoria.value, ...valores(campos) }); } },
+      Object.values(campos).map((c) => c.rotulo),
+      criando && papel === "motorista" && el("label", {}, "Categoria", categoria),
+      criando && el("p.nota", {}, papel === "motorista"
+        ? "A senha precisa de 8 caracteres. O passageiro vê seu nome, veículo e placa quando você aceita a corrida."
+        : "A senha precisa de 8 caracteres."),
+      el("button", {}, criando ? "Criar conta" : "Entrar")),
+    !criando && papel !== "admin" && el("p.nota", {}, "Esqueceu a senha? Peça uma nova ao administrador."),
+  );
+}
+
+/** Janela sobre a tela. Fecha com Esc ou pelo botão. */
+export function janela(titulo, ...conteudo) {
+  const d = el("dialog", { onclose: () => d.remove() },
+    el("div.lado", {}, el("h2", {}, titulo), el("button.fechar", { type: "button", "aria-label": "Fechar", onclick: () => d.close() }, "×")),
+    ...conteudo.flat().filter(Boolean));
+  document.body.append(d);
+  d.showModal();
+  return d;
+}
+
+let conta = null;
+export function abrirConta(eu, papel, enviar) {
+  const campos = { nome: campo("Nome", { required: true, maxLength: 40, value: eu.nome }), ...(papel === "motorista" && camposDoCarro(eu)) };
+  const categoria = seletor(eu.categoria);
+  const senha = eu.temSenha
+    ? { senhaAtual: campo("Senha atual", { required: true, type: "password", autocomplete: "current-password" }) }
+    : { telefone: campo("Celular com DDD", { required: true, type: "tel" }) };
+  senha.senha = campo("Senha nova", { required: true, type: "password", minLength: 8, autocomplete: "new-password" });
+  conta = janela("Sua conta",
+    eu.telefone && el("p.nota", {}, `Celular ${eu.telefone}`),
+    el("form", { onsubmit: (e) => { e.preventDefault(); enviar({ t: "perfil", ...valores(campos), ...(papel === "motorista" && { categoria: categoria.value }) }); } },
+      Object.values(campos).map((c) => c.rotulo),
+      papel === "motorista" && el("label", {}, "Categoria", categoria),
+      papel === "motorista" && el("p.nota", {}, "Trocar veículo, placa ou categoria pode exigir nova aprovação."),
+      el("button", {}, "Salvar")),
+    el("details", { open: !eu.temSenha }, el("summary", {}, eu.temSenha ? "Trocar a senha" : "Crie uma senha para não perder sua conta"),
+      el("form", { onsubmit: (e) => { e.preventDefault(); enviar({ t: "perfil", ...valores(senha) }); } },
+        Object.values(senha).map((c) => c.rotulo), el("button.claro", {}, "Salvar senha"))),
+    el("button.claro", { type: "button", onclick: () => enviar({ t: "sair" }) }, "Sair"),
+    papel !== "admin" && el("button.perigo", { type: "button", onclick: () => confirm("Apagar seu cadastro e suas corridas? Não dá para desfazer.") && enviar({ t: "esquecer" }) }, "Apagar minha conta"));
+}
+export function contaSalva() {
+  conta?.close();
+  avisar("Alterações salvas.");
+}
+
+export const topo = (titulo, eu, papel, enviar) =>
+  el("div.lado", {}, el("h2", {}, titulo), el("button.conta", { type: "button", onclick: () => abrirConta(eu, papel, enviar) }, "Conta"));
+
+export const notas = (id, pergunta, enviar) =>
+  el("div.grupo", {}, el("p", {}, pergunta),
+    el("div.notas", {}, [1, 2, 3, 4, 5].map((n) => el("button", { type: "button", "aria-label": `Nota ${n}`, onclick: () => enviar({ t: "avaliar", id, nota: n }) }, n))));
+
+// ---------- conversa ----------
+
+const RAPIDAS = {
+  passageiro: ["Já estou no local", "Me espere 2 minutos, por favor", "Onde você está?"],
+  motorista: ["Estou chegando", "Cheguei, estou no local", "Estou no trânsito, já chego"],
+};
+export function criarChat(eu, enviar) {
+  let lista = [], lidas = 0, aberta = null;
+  const corpo = el("div.conversa");
+  const botao = el("button.claro", { type: "button", onclick: abrir });
+  function pintar() {
+    corpo.replaceChildren(...(lista.length ? lista.map((m) => el(m.autor === eu ? "p.minha" : "p", {}, m.texto)) : [el("p.nota", {}, "Nenhuma mensagem ainda.")]));
+    corpo.scrollTop = corpo.scrollHeight;
+    if (aberta?.open) lidas = lista.length;
+    const novas = lista.slice(lidas).filter((m) => m.autor !== eu).length;
+    botao.textContent = novas ? `Mensagens (${novas} ${novas === 1 ? "nova" : "novas"})` : "Mensagens";
+    botao.classList.toggle("novo", novas > 0);
+  }
+  function abrir() {
+    const texto = el("input", { maxLength: 300, required: true, "aria-label": "Mensagem", placeholder: "Escreva uma mensagem", autocomplete: "off" });
+    aberta = janela("Mensagens", corpo,
+      el("div.rapidas", {}, RAPIDAS[eu].map((t) => el("button.claro", { type: "button", onclick: () => enviar({ t: "msg", texto: t }) }, t))),
+      el("form.linha", { onsubmit: (e) => { e.preventDefault(); enviar({ t: "msg", texto: texto.value }); texto.value = ""; } }, texto, el("button", {}, "Enviar")));
+    pintar();
+  }
+  pintar();
+  return {
+    botao,
+    receber(m) { lista.push(m); if (m.autor !== eu && !aberta?.open) { avisar(`Nova mensagem: ${m.texto}`); navigator.vibrate?.(100); } pintar(); },
+    definir(l) { if (l.length < lidas) lidas = 0; lista = l; if (!l.length) lidas = 0; pintar(); },
+    fechar() { aberta?.close(); },
+  };
+}
+
+// ---------- segurança ----------
+
+export async function compartilhar(c) {
+  const praca = new URLSearchParams(location.search).get("praca");
+  const url = `${SERVIDOR}/acompanhar?${new URLSearchParams({ c: c.acompanhar, ...(praca && { praca }) })}`;
+  try {
+    if (navigator.share) return await navigator.share({ title: "Acompanhe minha viagem", url });
+    await navigator.clipboard.writeText(url);
+    avisar("Link copiado. Quem abrir vê a viagem até ela terminar.");
+  } catch (e) {
+    if (e.name !== "AbortError") janela("Link da viagem", el("p.pix", {}, url));
+  }
+}
+export const emergencia = (c) =>
+  janela("Emergência",
+    el("p", {}, "A ligação sai do seu aparelho. O aplicativo não avisa a polícia por você."),
+    el("a.botao.socorro", { href: "tel:190" }, "Ligar para a polícia (190)"),
+    el("a.botao.claro", { href: "tel:192" }, "Ligar para o SAMU (192)"),
+    c.acompanhar && el("button.claro", { type: "button", onclick: () => compartilhar(c) }, "Enviar minha localização a alguém"));
 
 // ---------- endereços ----------
 
